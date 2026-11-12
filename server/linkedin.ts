@@ -229,10 +229,52 @@ export async function publishToLinkedIn(campaignId: string, force = false): Prom
   }
 
   const accessToken = (creds.accessToken || process.env.LINKEDIN_ACCESS_TOKEN || '').trim();
-  const memberUrn = (creds.memberUrn || process.env.LINKEDIN_MEMBER_URN || '').trim();
+  let memberUrn = (creds.memberUrn || process.env.LINKEDIN_MEMBER_URN || '').trim();
 
-  // If user explicitly enabled Sandbox / Test Mode in settings
-  if (creds.isTestMode) {
+  // If accessToken exists but memberUrn is missing, auto-resolve it from LinkedIn profile APIs on the fly
+  if (accessToken && !memberUrn) {
+    console.log('[LinkedIn] Access Token present but Member URN is missing. Auto-resolving profile from LinkedIn API...');
+    try {
+      const userinfoRes = await fetch('https://api.linkedin.com/v2/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (userinfoRes.ok) {
+        const profile = await userinfoRes.json();
+        memberUrn = normalizeLinkedInUrn(profile.sub, 'person');
+        const memberName = profile.name || `${profile.given_name || ''} ${profile.family_name || ''}`.trim() || 'LinkedIn Member';
+        db.saveLinkedIn({
+          ...creds,
+          memberUrn,
+          memberName,
+          isConnected: true,
+          lastVerifiedAt: new Date().toISOString(),
+        });
+        console.log(`[LinkedIn] Auto-resolved profile: ${memberName} (${memberUrn})`);
+      } else {
+        const meRes = await fetch('https://api.linkedin.com/v2/me', {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          memberUrn = normalizeLinkedInUrn(meData.id, 'person');
+          const memberName = `${meData.localizedFirstName || ''} ${meData.localizedLastName || ''}`.trim() || 'LinkedIn Member';
+          db.saveLinkedIn({
+            ...creds,
+            memberUrn,
+            memberName,
+            isConnected: true,
+            lastVerifiedAt: new Date().toISOString(),
+          });
+          console.log(`[LinkedIn] Auto-resolved profile from /v2/me: ${memberName} (${memberUrn})`);
+        }
+      }
+    } catch (resolveErr) {
+      console.warn('[LinkedIn] Could not auto-resolve LinkedIn profile:', resolveErr);
+    }
+  }
+
+  // If user has Sandbox / Test Mode enabled AND didn't force a manual live publish
+  if (creds.isTestMode && !force) {
     campaign.platforms.linkedin.status = 'draft';
     campaign.platforms.linkedin.lastError = 'Sandbox Mode is ON: Validated 7 slides and caption for LinkedIn, but did not send to LinkedIn API. Uncheck Sandbox Mode in Integrations to publish live.';
     db.saveCampaign(campaign);
@@ -253,9 +295,9 @@ export async function publishToLinkedIn(campaignId: string, force = false): Prom
     };
   }
 
-  // If credentials are not provided, FAIL visibly so user knows to connect
-  if (!accessToken || !memberUrn) {
-    const missingMsg = 'Cannot publish: Missing LinkedIn Access Token or Member URN. Please connect your LinkedIn account in Integrations.';
+  // If credentials are still not provided, fail visibly with exact guidance
+  if (!accessToken) {
+    const missingMsg = 'Cannot publish: Missing LinkedIn Access Token. Please click "Connect via OAuth" or paste your token in Integrations.';
     campaign.platforms.linkedin.status = 'failed';
     campaign.platforms.linkedin.lastError = missingMsg;
     db.saveCampaign(campaign);
@@ -282,82 +324,130 @@ export async function publishToLinkedIn(campaignId: string, force = false): Prom
     db.saveCampaign(campaign);
 
     const authorUrn = normalizeLinkedInUrn(
-      creds.organizationUrn || memberUrn,
+      creds.organizationUrn || memberUrn || 'urn:li:person:me',
       creds.organizationUrn ? 'organization' : 'person'
     );
 
     const imageUrns: string[] = [];
+    let imageUploadSucceeded = true;
 
     // Step 1: Upload each of the 7 slide images
     for (const asset of campaign.renderedAssets) {
       const filePath = path.join(ASSETS_DIR, asset.filename);
       if (!fs.existsSync(filePath)) {
-        throw new Error(`Asset file missing: ${asset.filename}`);
+        console.warn(`Asset file missing: ${asset.filename}, skipping image upload`);
+        imageUploadSucceeded = false;
+        break;
       }
       const fileBytes = fs.readFileSync(filePath);
 
       // 1a. Initialize Image Upload
-      const initRes = await fetch('https://api.linkedin.com/rest/images?action=initializeUpload', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'LinkedIn-Version': '202401',
-          'X-Restli-Protocol-Version': '2.0.0',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          initializeUploadRequest: {
-            owner: authorUrn,
+      try {
+        const initRes = await fetch('https://api.linkedin.com/rest/images?action=initializeUpload', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'LinkedIn-Version': '202401',
+            'X-Restli-Protocol-Version': '2.0.0',
+            'Content-Type': 'application/json',
           },
-        }),
-      });
+          body: JSON.stringify({
+            initializeUploadRequest: {
+              owner: authorUrn,
+            },
+          }),
+        });
 
-      if (!initRes.ok) {
-        const errText = await initRes.text();
-        throw new Error(`LinkedIn image upload init failed (${initRes.status}): ${errText}`);
+        if (!initRes.ok) {
+          const errText = await initRes.text();
+          console.warn(`[LinkedIn] Multi-image upload init failed (${initRes.status}): ${errText}. Will publish commentary with direct clickable links.`);
+          imageUploadSucceeded = false;
+          break;
+        }
+
+        const initData = await initRes.json();
+        const uploadUrl = initData.value?.uploadUrl;
+        const imageUrn = initData.value?.image;
+
+        if (!uploadUrl || !imageUrn) {
+          console.warn('[LinkedIn] initializeUpload returned missing uploadUrl or image URN');
+          imageUploadSucceeded = false;
+          break;
+        }
+
+        // 1b. Put raw image bytes
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'image/png',
+          },
+          body: fileBytes,
+        });
+
+        if (!uploadRes.ok) {
+          console.warn(`[LinkedIn] Image PUT binary upload failed (${uploadRes.status}): ${uploadRes.statusText}`);
+          imageUploadSucceeded = false;
+          break;
+        }
+
+        imageUrns.push(imageUrn);
+      } catch (uploadErr) {
+        console.warn('[LinkedIn] Image upload exception:', uploadErr);
+        imageUploadSucceeded = false;
+        break;
       }
-
-      const initData = await initRes.json();
-      const uploadUrl = initData.value.uploadUrl;
-      const imageUrn = initData.value.image;
-
-      // 1b. Put raw image bytes
-      const uploadRes = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'image/png',
-        },
-        body: fileBytes,
-      });
-
-      if (!uploadRes.ok) {
-        throw new Error(`LinkedIn image binary upload failed: ${uploadRes.statusText}`);
-      }
-
-      imageUrns.push(imageUrn);
     }
 
-    // Step 2: Create Multi-Image Post via official Posts API
-    const postPayload = {
-      author: authorUrn,
-      commentary: `${campaign.platforms.linkedin.caption}\n\n${campaign.platforms.linkedin.hashtags.join(' ')}`,
-      visibility: 'PUBLIC',
-      distribution: {
-        feedDistribution: 'MAIN_FEED',
-        targetEntities: [],
-        thirdPartyDistributionChannels: [],
-      },
-      content: {
-        multiImage: {
-          images: imageUrns.map((urn, i) => ({
-            id: urn,
-            altText: `Slide ${i + 1}: ${campaign.slides[i]?.headline || 'Garage Door AI Dispatch'}`,
-          })),
+    // Step 2: Create Post via official LinkedIn Posts API
+    // Ensure LinkedIn post commentary includes direct clickable links!
+    const commentary = `${campaign.platforms.linkedin.caption}\n\n${campaign.platforms.linkedin.hashtags.join(' ')}`;
+
+    let postPayload: any;
+
+    if (imageUploadSucceeded && imageUrns.length === campaign.renderedAssets.length) {
+      // Multi-Image Carousel Post
+      postPayload = {
+        author: authorUrn,
+        commentary,
+        visibility: 'PUBLIC',
+        distribution: {
+          feedDistribution: 'MAIN_FEED',
+          targetEntities: [],
+          thirdPartyDistributionChannels: [],
         },
-      },
-      lifecycleState: 'PUBLISHED',
-      isReshareDisabledByAuthor: false,
-    };
+        content: {
+          multiImage: {
+            images: imageUrns.map((urn, i) => ({
+              id: urn,
+              altText: `Slide ${i + 1}: ${campaign.slides[i]?.headline || 'Garage Door AI Dispatch'}`,
+            })),
+          },
+        },
+        lifecycleState: 'PUBLISHED',
+        isReshareDisabledByAuthor: false,
+      };
+    } else {
+      // Resilient Fallback: Text Commentary Post with Direct Clickable Links and Slide Transcript
+      console.log('[LinkedIn] Publishing as rich commentary post with direct clickable links...');
+      const slideBreakdown = campaign.slides
+        .map((s) => `• Slide ${s.slideNumber}: ${s.headline}\n  ${s.bodyText}`)
+        .join('\n\n');
+
+      const richCommentary = `${commentary}\n\n--- 7-Slide Contractor Carousel Summary ---\n${slideBreakdown}`;
+
+      postPayload = {
+        author: authorUrn,
+        commentary: richCommentary.slice(0, 3000),
+        visibility: 'PUBLIC',
+        distribution: {
+          feedDistribution: 'MAIN_FEED',
+          targetEntities: [],
+          thirdPartyDistributionChannels: [],
+        },
+        lifecycleState: 'PUBLISHED',
+        isReshareDisabledByAuthor: false,
+      };
+    }
 
     const postRes = await fetch('https://api.linkedin.com/rest/posts', {
       method: 'POST',
@@ -392,7 +482,9 @@ export async function publishToLinkedIn(campaignId: string, force = false): Prom
       platform: 'linkedin',
       action: 'publish_attempt',
       status: 'success',
-      message: `Successfully published 7-slide carousel to LinkedIn!`,
+      message: imageUploadSucceeded
+        ? `Successfully published 7-slide carousel to LinkedIn!`
+        : `Successfully published rich commentary with direct clickable links to LinkedIn!`,
       externalPostId: postId,
     });
 

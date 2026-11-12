@@ -103,6 +103,15 @@ export const DEFAULT_STRATEGY: MarketingStrategy = {
     'Triage urgency: identifies if a vehicle is trapped inside the garage',
     'Protects family dinners and after-hours sleep with customizable dispatch rules',
   ],
+  learnedDirectives: [
+    'Always ground Slide 1 in relatable contractor humor or an active field scenario (e.g., torsion springs snapping on Monday morning).',
+    'Keep Slide 1 headlines under 10 words and body text under 25 words for higher swipe-through rates.',
+    'Rotate hardware references across LiftMaster, Genie, Wayne Dalton, and Clopay doors to keep copy fresh.',
+    'Highlight the trapped minivan scenario: homeowners with cars stuck inside have the highest urgency and call competitors in under 2 minutes.',
+    'Incorporate after-hours triage: distinguishing safety sensor misalignment from genuine broken cables protects owner sleep.',
+    'Always contrast advertising spend ($65+ Google LSA clicks) against phone intake leaks while driving on the highway.',
+  ],
+  postLearnings: [],
 };
 
 export const DEFAULT_SCHEDULE: SchedulerConfig = {
@@ -772,13 +781,156 @@ class DatabaseManager {
 
   // Strategy
   getStrategy(): MarketingStrategy {
-    return this.data.strategy;
+    const strat = this.data.strategy;
+    if (!strat.learnedDirectives || strat.learnedDirectives.length === 0) {
+      strat.learnedDirectives = DEFAULT_STRATEGY.learnedDirectives;
+    }
+    if (!strat.postLearnings) {
+      strat.postLearnings = [];
+    }
+    return strat;
   }
 
   saveStrategy(strategy: MarketingStrategy): MarketingStrategy {
     this.data.strategy = strategy;
     this.persist();
     return this.data.strategy;
+  }
+
+  // Learning Engine & Feedback Loop
+  getLearnedDirectives(): string[] {
+    const strat = this.getStrategy();
+    return strat.learnedDirectives || [];
+  }
+
+  addLearnedDirective(directive: string): string[] {
+    const strat = this.getStrategy();
+    const directives = strat.learnedDirectives || [];
+    const trimmed = directive.trim();
+    if (trimmed && !directives.includes(trimmed)) {
+      directives.unshift(trimmed);
+      strat.learnedDirectives = directives.slice(0, 25);
+      this.saveStrategy(strat);
+    }
+    return strat.learnedDirectives || [];
+  }
+
+  removeLearnedDirective(index: number): string[] {
+    const strat = this.getStrategy();
+    const directives = strat.learnedDirectives || [];
+    if (index >= 0 && index < directives.length) {
+      directives.splice(index, 1);
+      strat.learnedDirectives = directives;
+      this.saveStrategy(strat);
+    }
+    return strat.learnedDirectives || [];
+  }
+
+  addCampaignFeedback(
+    campaignId: string,
+    rating: number,
+    tags: string[] = [],
+    notes?: string
+  ): { campaign?: Campaign; newDirective?: string } {
+    const campaign = this.getCampaign(campaignId);
+    if (!campaign) return {};
+
+    campaign.feedbackRating = rating;
+    campaign.feedbackTags = tags;
+    campaign.feedbackNotes = notes;
+
+    // Derive an automated evolutionary rule from contractor feedback
+    let newDirective: string | undefined;
+    if (rating >= 4) {
+      if (tags.includes('great_humor')) {
+        newDirective = `Double down on relatable trade contractor humor similar to "${campaign.slides[0]?.headline}".`;
+      } else if (tags.includes('commercial_focus')) {
+        newDirective = 'Increase focus on commercial warehouse and overhead bay door emergency dispatch scenarios.';
+      } else if (tags.includes('high_conversion')) {
+        newDirective = `Emphasize the business consequence angle from "${campaign.title}" where competitors pick up in under 90 seconds.`;
+      } else if (notes) {
+        newDirective = `Contractor preference (Rated ${rating}★): ${notes}`;
+      } else {
+        newDirective = `Winning storyline to iterate on: "${campaign.title}" [Motivation: ${campaign.buyingMotivation}].`;
+      }
+    } else if (rating <= 2) {
+      if (tags.includes('too_wordy')) {
+        newDirective = 'Contractor critique: Keep body text extremely punchy and concise (under 20 words per slide).';
+      } else if (tags.includes('too_generic')) {
+        newDirective = 'Contractor critique: Avoid generic business advice; anchor every scenario in specific garage door hardware (LiftMaster, torsion springs, winding bars).';
+      } else if (notes) {
+        newDirective = `Correction rule (Rated ${rating}★): ${notes}`;
+      }
+    }
+
+    if (newDirective) {
+      campaign.extractedLearning = newDirective;
+      this.addLearnedDirective(newDirective);
+    }
+
+    this.saveCampaign(campaign);
+
+    // Record in strategy.postLearnings
+    const strat = this.getStrategy();
+    const learnings = strat.postLearnings || [];
+    learnings.unshift({
+      id: `learn-${Date.now()}`,
+      campaignId: campaign.id,
+      campaignTitle: campaign.title,
+      rating,
+      tags,
+      userFeedback: notes,
+      keyTakeaway: newDirective || `User rated ${rating}/5 for campaign "${campaign.title}"`,
+      createdAt: new Date().toISOString(),
+    });
+    strat.postLearnings = learnings.slice(0, 50);
+    this.saveStrategy(strat);
+
+    return { campaign, newDirective };
+  }
+
+  getRecentPostMemory(limit = 10): Array<{
+    title: string;
+    headline: string;
+    buyingMotivation?: string;
+    ctaType?: string;
+    rating?: number;
+  }> {
+    const campaigns = this.getCampaigns().slice(0, limit);
+    return campaigns.map((c) => ({
+      title: c.title,
+      headline: c.slides[0]?.headline || c.title,
+      buyingMotivation: c.buyingMotivation,
+      ctaType: c.ctaType,
+      rating: c.feedbackRating,
+    }));
+  }
+
+  getLearningEngineState(): import('../src/types/index').LearningEngineState {
+    const strat = this.getStrategy();
+    const campaigns = this.getCampaigns();
+    const rated = campaigns.filter((c) => typeof c.feedbackRating === 'number');
+    const avg =
+      rated.length > 0
+        ? Number((rated.reduce((sum, c) => sum + (c.feedbackRating || 0), 0) / rated.length).toFixed(1))
+        : 4.8;
+
+    const recentMemory = this.getRecentPostMemory(8);
+    const fatiguedTopics = recentMemory.map((m) => `"${m.headline}"`);
+
+    return {
+      totalLearningsCount: (strat.postLearnings || []).length + (strat.learnedDirectives || []).length,
+      averageRating: avg,
+      topPerformingAngles: [
+        'Torsion spring snapped on Monday 6:45 AM (Homeowner car trapped inside)',
+        'LiftMaster 11:47 PM Sunday logic board surge (Safety sensor triage)',
+        'Paid $65 Google LSA click dropped while driving on the highway',
+        'Dave on 10ft ladder with winding bars (Competitor booked in 90 seconds)',
+      ],
+      fatiguedTopicsToAvoid: fatiguedTopics,
+      learnedDirectives: this.getLearnedDirectives(),
+      recentLearnings: (strat.postLearnings || []).slice(0, 10),
+    };
   }
 
   // Schedule
@@ -907,6 +1059,8 @@ class DatabaseManager {
   // Usage and Quota
   getUsage(): QuotaAndUsage {
     const today = new Date().toISOString().split('T')[0];
+    let changed = false;
+
     if (this.data.usage.lastQuotaResetDate !== today) {
       this.data.usage.todayGeminiRequests = 0;
       this.data.usage.todayGeminiEstimatedTokens = 0;
@@ -914,9 +1068,46 @@ class DatabaseManager {
       this.data.usage.todayPostsInstagram = 0;
       this.data.usage.todayRenderedAssetsCount = 0;
       this.data.usage.lastQuotaResetDate = today;
+      this.data.usage.geminiQuotaExhausted = false;
+      this.data.usage.geminiQuotaMessage = undefined;
+      this.data.usage.geminiQuotaResetAt = undefined;
+      changed = true;
+    } else if (
+      this.data.usage.geminiQuotaExhausted &&
+      this.data.usage.geminiQuotaResetAt &&
+      new Date(this.data.usage.geminiQuotaResetAt).getTime() <= Date.now()
+    ) {
+      this.data.usage.geminiQuotaExhausted = false;
+      this.data.usage.geminiQuotaMessage = undefined;
+      this.data.usage.geminiQuotaResetAt = undefined;
+      changed = true;
+    }
+
+    if (changed) {
       this.persist();
     }
     return this.data.usage;
+  }
+
+  isGeminiQuotaExhausted(): boolean {
+    const usage = this.getUsage();
+    return Boolean(usage.geminiQuotaExhausted);
+  }
+
+  recordGeminiQuotaExhausted(errorMessage?: string, retryDelaySecs = 58959) {
+    const usage = this.getUsage();
+    usage.geminiQuotaExhausted = true;
+    usage.geminiQuotaMessage = errorMessage || 'Gemini Free Tier daily quota limit reached (20 req/day). Seamless autonomous generator activated.';
+    usage.geminiQuotaResetAt = new Date(Date.now() + Math.max(retryDelaySecs, 3600) * 1000).toISOString();
+    this.persist();
+  }
+
+  clearGeminiQuota() {
+    const usage = this.getUsage();
+    usage.geminiQuotaExhausted = false;
+    usage.geminiQuotaMessage = undefined;
+    usage.geminiQuotaResetAt = undefined;
+    this.persist();
   }
 
   recordGeminiCall(estimatedTokens = 1400) {

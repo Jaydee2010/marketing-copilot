@@ -13,6 +13,12 @@ import { publishToInstagram, verifyInstagramCredentials } from './server/instagr
 dotenv.config();
 
 function getListenPort(): number {
+  for (const arg of process.argv) {
+    if (arg.startsWith('--port=')) {
+      const parsed = parseInt(arg.split('=')[1], 10);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+  }
   const portArgIndex = process.argv.indexOf('--port');
   if (portArgIndex !== -1 && process.argv[portArgIndex + 1]) {
     const parsed = parseInt(process.argv[portArgIndex + 1], 10);
@@ -26,6 +32,11 @@ function getListenPort(): number {
 }
 
 function getListenHost(): string {
+  for (const arg of process.argv) {
+    if (arg.startsWith('--host=')) {
+      return arg.split('=')[1];
+    }
+  }
   const hostArgIndex = process.argv.indexOf('--host');
   if (hostArgIndex !== -1 && process.argv[hostArgIndex + 1]) {
     return process.argv[hostArgIndex + 1];
@@ -155,6 +166,9 @@ app.get('/api/status', (req, res) => {
     currentTzTime: schedulerStatus.currentTzTime,
     geminiConfigured: !!process.env.GEMINI_API_KEY,
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    geminiQuotaExhausted: db.isGeminiQuotaExhausted(),
+    geminiQuotaMessage: usage.geminiQuotaMessage,
+    geminiQuotaResetAt: usage.geminiQuotaResetAt,
     linkedinReady: linkedin.isConnected || linkedin.isTestMode,
     instagramReady: instagram.isConnected || instagram.isTestMode,
     linkedinConnected: linkedin.isConnected,
@@ -697,7 +711,10 @@ async function startServer() {
     try {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: false, // Explicitly disable HMR WebSocket to avoid port 24678 collision in dev iframe
+        },
         appType: 'spa',
       });
       app.use(vite.middlewares);
@@ -745,9 +762,35 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`[Autopilot Server] Running on http://${HOST}:${PORT}`);
   });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`[Autopilot Server] Port ${PORT} already in use. Retrying in 1s...`);
+      setTimeout(() => {
+        try {
+          server.close();
+        } catch (_) {}
+        server.listen(PORT, HOST);
+      }, 1000);
+    } else {
+      console.error('[Autopilot Server] Server error:', err);
+    }
+  });
+
+  const shutdown = () => {
+    try {
+      scheduler.stop();
+    } catch (_) {}
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 export default app;

@@ -119,8 +119,32 @@ export interface Campaign {
   };
   renderedAssets: RenderedSlideAsset[];
   isDemo?: boolean;
+  feedbackRating?: number; // 1-5 stars user rating
+  feedbackTags?: string[]; // e.g. 'great_humor', 'high_conversion', 'too_wordy'
+  feedbackNotes?: string; // Custom feedback from user
+  extractedLearning?: string; // Rule derived from this post
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PostLearning {
+  id: string;
+  campaignId: string;
+  campaignTitle: string;
+  rating: number; // 1 to 5
+  tags: string[];
+  userFeedback?: string;
+  keyTakeaway: string;
+  createdAt: string;
+}
+
+export interface LearningEngineState {
+  totalLearningsCount: number;
+  averageRating: number;
+  topPerformingAngles: string[];
+  fatiguedTopicsToAvoid: string[];
+  learnedDirectives: string[];
+  recentLearnings: PostLearning[];
 }
 
 export interface MarketingStrategy {
@@ -136,6 +160,8 @@ export interface MarketingStrategy {
   customPillars: ContentPillar[];
   bannedClaims: string[];
   companyHighlights: string[];
+  learnedDirectives?: string[];
+  postLearnings?: PostLearning[];
 }
 
 export interface SchedulerConfig {
@@ -204,6 +230,9 @@ export interface QuotaAndUsage {
   lastQuotaResetDate: string;
   maxDailyGeminiRequests: number;
   maxDailyPostsPerPlatform: number;
+  geminiQuotaExhausted?: boolean;
+  geminiQuotaMessage?: string;
+  geminiQuotaResetAt?: string;
 }
 
 export interface AppServerStatus {
@@ -213,6 +242,9 @@ export interface AppServerStatus {
   currentTzTime?: string;
   geminiConfigured: boolean;
   geminiModel: string;
+  geminiQuotaExhausted?: boolean;
+  geminiQuotaMessage?: string;
+  geminiQuotaResetAt?: string;
   linkedinReady: boolean;
   instagramReady: boolean;
   linkedinConnected?: boolean;

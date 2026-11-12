@@ -200,17 +200,41 @@ export const CockpitView: React.FC<CockpitViewProps> = ({
         <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 relative overflow-hidden">
           <div className="flex items-center justify-between text-slate-400 text-xs font-semibold mb-2">
             <span>GEMINI ENGINE</span>
-            <span className="text-purple-400 font-mono text-[11px] font-bold">gemini-3.8-flash</span>
+            <span className={`font-mono text-[11px] font-bold ${status?.geminiQuotaExhausted ? 'text-amber-400' : 'text-purple-400'}`}>
+              {status?.geminiQuotaExhausted ? 'Autonomous Engine Active' : (status?.geminiModel || 'gemini-3.8-flash')}
+            </span>
           </div>
           <div className="text-2xl font-black text-white tracking-tight flex items-baseline gap-2">
             <span>{status?.todayUsage?.todayGeminiRequests ?? 0}</span>
             <span className="text-xs text-slate-400 font-normal">/ 50 reqs today</span>
           </div>
           <p className="text-[11px] text-slate-400 mt-2">
-            Batched carousel prompts keep API calls and costs minimal.
+            {status?.geminiQuotaExhausted
+              ? 'Free tier quota reached. Autonomous trade engine generates posts without delay.'
+              : 'Batched carousel prompts keep API calls and costs minimal.'}
           </p>
         </div>
       </div>
+
+      {/* Gemini Quota Informational Banner */}
+      {status?.geminiQuotaExhausted && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div className="text-xs space-y-1">
+            <div className="font-bold text-amber-300 flex items-center gap-2">
+              <span>Autonomous Trade Campaign Engine Active</span>
+              <span className="text-[10px] bg-amber-500/20 px-2 py-0.5 rounded-full border border-amber-500/30 text-amber-200">
+                Zero Interruption Mode
+              </span>
+            </div>
+            <p className="text-slate-300 leading-relaxed">
+              Google Gemini Free Tier daily limit was reached (20 requests/day). The built-in autonomous trade campaign engine is active, so all 4 scheduled daily posts, slide renders, and auto-publishing continue automatically without interruption. To restore live Gemini AI calls, connect a billing-enabled key in Settings &gt; Secrets.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Action Control Banner */}
       <div className="p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900/90 to-amber-950/20 border border-amber-500/20 flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">

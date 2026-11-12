@@ -46,6 +46,30 @@ export const QuotasView: React.FC<QuotasViewProps> = ({
           <span>Free-First Quota & Resource Usage Monitor</span>
         </h3>
 
+        {usage?.geminiQuotaExhausted && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="text-xs space-y-1">
+              <div className="font-bold text-amber-300 flex items-center gap-2">
+                <span>Autonomous Trade Campaign Engine Active</span>
+                <span className="text-[10px] bg-amber-500/20 px-2 py-0.5 rounded-full border border-amber-500/30 text-amber-200">
+                  Zero Interruption Mode
+                </span>
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                Google Gemini Free Tier daily quota limit was reached (20 requests/day). The built-in autonomous trade campaign engine is active, generating, rendering, and scheduling all 4 daily posts without interruption. To increase your Gemini API quota and restore live generative AI calls, select a billing-enabled key in Settings &gt; Secrets.
+              </p>
+              {usage.geminiQuotaResetAt && (
+                <div className="text-[11px] text-amber-400 font-mono">
+                  Estimated quota reset: {new Date(usage.geminiQuotaResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Gemini AI API Requests */}
           <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">

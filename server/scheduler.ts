@@ -85,7 +85,6 @@ class AutopilotScheduler {
   async ensureFreshDailyQueue(schedule: SchedulerConfig, todayDateStr: string) {
     if (this.isGeneratingBatch) return;
     if (schedule.autoGenerateBatchEnabled === false) return;
-    if (!process.env.GEMINI_API_KEY) return;
 
     const allCampaigns = db.getCampaigns();
 
@@ -104,7 +103,7 @@ class AutopilotScheduler {
     if (needsBatch) {
       this.isGeneratingBatch = true;
       try {
-        console.log(`[Scheduler] 🚀 Auto-generating fresh 4-post batch with Gemini for ${todayDateStr}...`);
+        console.log(`[Scheduler] 🚀 Ensuring fresh 4-post batch for ${todayDateStr}...`);
 
         const freshBatch = await generateDailyBatch();
 
@@ -127,7 +126,7 @@ class AutopilotScheduler {
           platform: 'instagram',
           action: 'scheduled_trigger',
           status: 'success',
-          message: `Generated and rendered ${freshBatch.length} fresh, unique 7-slide campaigns for ${todayDateStr} (2x Calculator, 2x Alternative CTAs).`,
+          message: `Queued and rendered ${freshBatch.length} fresh, unique 7-slide campaigns for ${todayDateStr} (3x Bio Link, 1x DM CTAs).`,
         });
 
         console.log(`[Scheduler] ✅ Successfully queued ${freshBatch.length} fresh new campaigns for ${todayDateStr}!`);
@@ -140,7 +139,7 @@ class AutopilotScheduler {
           platform: 'instagram',
           action: 'validation_fail',
           status: 'failed',
-          message: `Auto-generation paused: ${msg}`,
+          message: `Auto-generation warning: ${msg}`,
         });
       } finally {
         this.isGeneratingBatch = false;

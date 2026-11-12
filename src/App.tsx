@@ -167,7 +167,12 @@ export default function App() {
   const handleGenerateBatch = async () => {
     try {
       setActionLoading(true);
-      showNotification('Generating 4 scheduled campaigns with Gemini...', 'info');
+      showNotification(
+        status?.geminiQuotaExhausted
+          ? 'Generating 4 scheduled campaigns via autonomous engine...'
+          : 'Generating 4 scheduled campaigns with Gemini...',
+        'info'
+      );
       const res = await fetch('/api/campaigns/generate-batch', { method: 'POST' });
       if (!res.ok) {
         const err = await res.json();
@@ -205,7 +210,12 @@ export default function App() {
   }) => {
     try {
       setActionLoading(true);
-      showNotification('Drafting 7-slide B2B campaign with Gemini...', 'info');
+      showNotification(
+        status?.geminiQuotaExhausted
+          ? 'Drafting 7-slide B2B campaign via autonomous engine...'
+          : 'Drafting 7-slide B2B campaign with Gemini...',
+        'info'
+      );
       const res = await fetch('/api/campaigns/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
